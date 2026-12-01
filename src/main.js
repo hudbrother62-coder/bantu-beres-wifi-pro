@@ -3,6 +3,7 @@ import './style.css';
 import {buildTransactionDocument, receiptMarkup, printTransactionDocument, transactionPdf, downloadTransactionPdf, shareTransactionPdf} from './receipt.js';
 import { signInWithIdentifier } from './auth-identifier.js';
 import { duplicateCustomerIds, financialCustomerIds, duplicatePaymentIds } from './customer-cleanup.js';
+import { paymentMonths, paymentsInPeriod, paymentPeriodOptions, visiblePayments, readPaymentHistory } from './payment-period.js';
 import { downloadCustomerTemplate, exportCustomerData, readCustomerFile, validateCustomerRows } from './customer-transfer.js';
 
 const cfg = {
@@ -26,7 +27,7 @@ const periodNow = `${today.slice(0,7)}-01`;
 const state = { user: null, profile: null, page: 'dashboard', customers: [], packages: [], invoices: [], payments: [], templates: [], search: '', modal: null, theme: localStorage.getItem('wifi-theme') || 'light', loading: false, period: periodNow, authChecked: false };
 state.importDraft=null;
 state.selectedCustomers=new Set();state.duplicatesOnly=false;
-state.selectedPayments=new Set();state.paymentDuplicatesOnly=false;
+state.selectedPayments=new Set();state.paymentDuplicatesOnly=false;state.paymentPeriod='current';
 document.documentElement.dataset.theme = state.theme;
 
 const brand = `<span class="brand-mark"><img src="/bantu-beres-icon.svg" alt="Logo Bantu Beres" width="46" height="52" /></span>`;
@@ -101,15 +102,19 @@ function invoicePage() {
  return `${pageHead('PENAGIHAN','Tagihan pelanggan','Buat tagihan bulanan dan pantau status pembayaran.',`<button class="btn primary" data-action="generate-invoices">＋ Buat tagihan bulanan</button>`)}<div class="invoice-summary"><div><span>Belum lunas</span><b>${money(state.invoices.filter(i=>i.status!=='paid').reduce((s,i)=>s+Number(i.amount),0))}</b></div><div><span>Lunas</span><b>${state.invoices.filter(i=>i.status==='paid').length} tagihan</b></div><div><span>Total tagihan</span><b>${state.invoices.length}</b></div></div><div class="table-toolbar"><label class="searchbox"><span>⌕</span><input id="table-search" placeholder="Cari pelanggan…" value="${esc(state.search)}"></label><div class="toolbar-actions"><label class="period-picker"><span>Periode</span><input type="month" id="invoice-period" value="${state.period.slice(0,7)}"></label></div></div><section class="panel table-panel"><div class="table-wrap"><table><thead><tr><th>PELANGGAN</th><th>PERIODE</th><th>JATUH TEMPO</th><th>JUMLAH</th><th>STATUS</th><th></th></tr></thead><tbody>${rows.length?rows.map(i=>{const c=state.customers.find(x=>x.id===i.customer_id);return `<tr><td><div class="person-cell"><span class="avatar">${initials(c?.full_name||'?')}</span><span><b>${esc(c?.full_name||'Pelanggan')}</b><small>${esc(c?.phone||'')}</small></span></div></td><td>${monthFmt(i.period)}</td><td>${dateFmt(i.due_date)}</td><td><b>${money(i.amount)}</b></td><td>${statusPill(i.status)}</td><td><div class="row-actions"><button class="receipt-action" type="button" title="Lihat dan cetak invoice" data-document="invoice:${i.id}">Invoice</button>${i.status!=='paid'?`<button title="Catat lunas" data-pay-invoice="${i.id}">✓</button><button title="Kirim pengingat WhatsApp" data-message-invoice="${i.id}">↗</button>`:''}<button title="Edit tagihan" data-edit="invoice:${i.id}">Edit</button><button class="visible-delete" title="Hapus tagihan" data-delete="invoice:${i.id}">Hapus</button></div></td></tr>`}).join(''):`<tr><td colspan="6"><div class="empty-state"><b>Belum ada tagihan untuk ditampilkan</b><p>Gunakan tombol “Buat tagihan bulanan” untuk membuat tagihan pelanggan aktif.</p></div></td></tr>`}</tbody></table></div></section>`;
 }
 function paymentsPage(){
- const q=state.search.trim().toLocaleLowerCase('id'),dup=duplicatePaymentIds(state.payments);
- const matches=p=>{const c=state.customers.find(c=>c.id===p.customer_id);return [c?.full_name,c?.phone,p.method,p.note,p.amount,String(p.paid_at).slice(0,10)].join(' ').toLocaleLowerCase('id').includes(q);};
- const rows=[...state.payments].filter(matches).filter(p=>!state.paymentDuplicatesOnly||dup.has(p.id)).sort((a,b)=>new Date(b.paid_at)-new Date(a.paid_at));
+ const now=new Date(),dup=duplicatePaymentIds(state.payments);
+ const monthPayments=paymentsInPeriod(state.payments,state.paymentPeriod,now);
+ const rows=visiblePayments(state.payments,state.customers,state.paymentPeriod,state.search,state.paymentDuplicatesOnly,dup,now);
  const selected=state.selectedPayments.size,allSelected=rows.length>0&&rows.every(p=>state.selectedPayments.has(p.id));
- const monthPayments=state.payments.filter(p=>String(p.paid_at).slice(0,7)===today.slice(0,7));
  const total=monthPayments.reduce((sum,p)=>sum+Number(p.amount),0);
+ const months=paymentMonths(now),options=paymentPeriodOptions(state.payments,now);
+ if(!options.some(o=>o.value===state.paymentPeriod))options.push({value:state.paymentPeriod,month:state.paymentPeriod});
+ const periodLabel=state.paymentPeriod==='all'?'Semua periode':monthFmt(state.paymentPeriod==='current'?months.current:state.paymentPeriod==='previous'?months.previous:state.paymentPeriod);
+ const periodDupCount=monthPayments.filter(p=>dup.has(p.id)).length;
  return `${pageHead('ARUS KAS','Pembayaran','Edit dan hapus transaksi yang salah input, termasuk pembayaran dobel.',`<button class="btn primary" data-modal="payment">＋ Catat pembayaran</button>`)}
- <div class="invoice-summary"><div><span>Pemasukan bulan ini</span><b>${money(total)}</b></div><div><span>Transaksi bulan ini</span><b>${monthPayments.length}</b></div><div><span>Total transaksi</span><b>${state.payments.length}</b></div></div>
- <div class="payment-toolbar"><label class="searchbox"><span>⌕</span><input id="table-search" placeholder="Cari pelanggan, tanggal, nominal…" value="${esc(state.search)}"></label><button class="btn secondary ${state.paymentDuplicatesOnly?'cleanup-active':''}" type="button" data-action="filter-payment-duplicates">${state.paymentDuplicatesOnly?'Semua pembayaran':'Kemungkinan pembayaran dobel'} (${dup.size})</button><span>${selected} dipilih</span><button class="btn danger small" type="button" data-action="delete-selected-payments" ${selected?'':'disabled'}>Hapus terpilih</button><button class="text-button" type="button" data-action="clear-payment-selection" ${selected?'':'disabled'}>Batal pilih</button></div>
+ <div class="payment-period-bar"><label class="payment-period-picker" for="payment-period"><span>Periode pemasukan</span><select id="payment-period" aria-label="Periode pemasukan">${options.map(o=>`<option value="${esc(o.value)}" ${state.paymentPeriod===o.value?'selected':''}>${o.value==='current'?'Bulan ini · '+monthFmt(o.month):o.value==='previous'?'Bulan lalu · '+monthFmt(o.month):o.value==='all'?'Semua periode':monthFmt(o.month)}</option>`).join('')}</select></label><small>Filter hanya menampilkan transaksi berdasarkan tanggal pembayaran. Riwayat tetap tersimpan.</small></div>
+ <div class="invoice-summary"><div><span>Pemasukan · ${periodLabel}</span><b>${money(total)}</b></div><div><span>Transaksi · ${periodLabel}</span><b>${monthPayments.length}</b></div><div><span>Total transaksi semua periode</span><b>${state.payments.length}</b></div></div>
+ <div class="payment-toolbar"><label class="searchbox"><span>⌕</span><input id="table-search" placeholder="Cari pelanggan, tanggal, nominal…" value="${esc(state.search)}"></label><button class="btn secondary ${state.paymentDuplicatesOnly?'cleanup-active':''}" type="button" data-action="filter-payment-duplicates">${state.paymentDuplicatesOnly?'Semua pembayaran di periode ini':'Kemungkinan pembayaran dobel'} (${periodDupCount})</button><span>${selected} dipilih</span><button class="btn danger small" type="button" data-action="delete-selected-payments" ${selected?'':'disabled'}>Hapus terpilih</button><button class="text-button" type="button" data-action="clear-payment-selection" ${selected?'':'disabled'}>Batal pilih</button></div>
  <p class="payment-duplicate-note">Kemungkinan duplikat hanya penanda; pembayaran serupa dapat merupakan transaksi yang sah. Pastikan transaksi salah sebelum menghapus.</p>
  <section class="panel table-panel"><div class="table-wrap"><table><thead><tr><th class="select-col"><input type="checkbox" id="select-all-payments" ${allSelected?'checked':''} aria-label="Pilih semua pembayaran yang tampil"></th><th>PELANGGAN</th><th>TANGGAL</th><th>TAGIHAN</th><th>METODE</th><th>CATATAN</th><th>JUMLAH</th><th>AKSI</th></tr></thead><tbody>${rows.length?rows.map(p=>{const c=state.customers.find(c=>c.id===p.customer_id),i=state.invoices.find(i=>i.id===p.invoice_id);return `<tr><td class="select-col"><input type="checkbox" data-select-payment="${p.id}" ${state.selectedPayments.has(p.id)?'checked':''} aria-label="Pilih pembayaran"></td><td><b>${esc(c?.full_name||'Pelanggan')}</b>${dup.has(p.id)?'<small class="possible-duplicate">Kemungkinan duplikat</small>':''}</td><td>${dateFmt(String(p.paid_at).slice(0,10))}</td><td>${i?monthFmt(i.period):'Tanpa tagihan'}</td><td>${esc(p.method||'Tunai')}</td><td>${esc(p.note||'—')}</td><td><b class="positive">+ ${money(p.amount)}</b></td><td><div class="row-actions"><button class="receipt-action" type="button" title="Cetak struk atau bagikan PDF" data-document="payment:${p.id}">Struk</button><button title="Edit pembayaran" data-edit="payment:${p.id}">Edit</button><button class="visible-delete" title="Hapus pembayaran" data-delete="payment:${p.id}">Hapus</button></div></td></tr>`}).join(''):`<tr><td colspan="8"><div class="empty-state"><b>Pembayaran tidak ditemukan</b><p>Coba pencarian atau filter lainnya.</p></div></td></tr>`}</tbody></table></div></section>`;
 }
@@ -393,7 +398,7 @@ async function loadData() {
   if (state.user?.id !== uid) return;
   state.profile=profile;
   const names=['customers','internet_packages','invoices','payments','message_templates'];
-  const results=await Promise.all(names.map(n=>supabase.from(n).select('*').order(n==='payments'?'paid_at':'created_at',{ascending:false}).limit(1500)));
+  const results=await Promise.all(names.map(n=>n==='payments'?readPaymentHistory((from,to)=>supabase.from(n).select('*').eq('user_id',uid).order('paid_at',{ascending:false}).order('id',{ascending:false}).range(from,to)):supabase.from(n).select('*').order('created_at',{ascending:false}).limit(1500)));
   if (state.user?.id !== uid) return;
   results.forEach((r,i)=>{if(r.error)throw r.error;state[{customers:'customers',internet_packages:'packages',invoices:'invoices',payments:'payments',message_templates:'templates'}[names[i]]]=r.data||[];});
   state.selectedCustomers=new Set([...state.selectedCustomers].filter(id=>state.customers.some(c=>c.id===id)));
@@ -538,7 +543,7 @@ app.addEventListener('click', async e=>{
  if(e.target.closest('[data-action="close-release"]')){localStorage.setItem('wifi-payment-edit-v2:'+state.user.id,'read');render();return;}
  if(e.target.closest('[data-action="go-cleanup"]')){localStorage.setItem('wifi-payment-edit-v2:'+state.user.id,'read');state.modal=null;goTo('customers');return;}
  if(e.target.closest('[data-action="go-payments"]')){state.modal=null;goTo('payments');return;}
- if(e.target.closest('[data-action="filter-payment-duplicates"]')){state.paymentDuplicatesOnly=!state.paymentDuplicatesOnly;render();return;}
+ if(e.target.closest('[data-action="filter-payment-duplicates"]')){state.selectedPayments.clear();state.paymentDuplicatesOnly=!state.paymentDuplicatesOnly;render();return;}
  if(e.target.closest('[data-action="clear-payment-selection"]')){state.selectedPayments.clear();render();return;}
  if(e.target.closest('[data-action="delete-selected-payments"]')){if(state.selectedPayments.size){state.modal={type:'confirm-payment-bulk'};render();}return;}
  if(e.target.closest('[data-action="filter-duplicates"]')){state.duplicatesOnly=!state.duplicatesOnly;render();return;}
@@ -633,10 +638,11 @@ app.addEventListener('submit',async e=>{
  if(f.id==='modal-form'){const b=f.querySelector('button[type=submit],button:not([type])');if(b){b.disabled=true;b.textContent='Menyimpan…';}try{await saveRecord(f);}catch(err){toast(err.message||'Tidak dapat menyimpan data.','error');if(b){b.disabled=false;b.textContent='Simpan';}}return;}
  if(f.id==='settings-form'){try{await saveSettings(f);}catch(err){toast(err.message||'Tidak dapat menyimpan pengaturan.','error');}return;}
 });
-app.addEventListener('input',e=>{if(e.target.id==='table-search'){const pos=e.target.selectionStart;state.search=e.target.value;render();const x=document.querySelector('#table-search');x?.focus();x?.setSelectionRange(pos,pos);}});
+app.addEventListener('input',e=>{if(e.target.id==='table-search'){const pos=e.target.selectionStart;if(state.page==='payments')state.selectedPayments.clear();state.search=e.target.value;render();const x=document.querySelector('#table-search');x?.focus();x?.setSelectionRange(pos,pos);}});
 app.addEventListener('change',async e=>{
   if(e.target.matches('[data-select-payment]')){const id=e.target.dataset.selectPayment;e.target.checked?state.selectedPayments.add(id):state.selectedPayments.delete(id);render();return;}
- if(e.target.id==='select-all-payments'){const q=state.search.trim().toLocaleLowerCase('id'),dup=duplicatePaymentIds(state.payments);const visible=state.payments.filter(p=>{const c=state.customers.find(c=>c.id===p.customer_id);return [c?.full_name,c?.phone,p.method,p.note,p.amount,String(p.paid_at).slice(0,10)].join(' ').toLocaleLowerCase('id').includes(q)}).filter(p=>!state.paymentDuplicatesOnly||dup.has(p.id));visible.forEach(p=>e.target.checked?state.selectedPayments.add(p.id):state.selectedPayments.delete(p.id));render();return;}
+ if(e.target.id==='payment-period'){state.paymentPeriod=e.target.value;state.selectedPayments.clear();render();return;}
+ if(e.target.id==='select-all-payments'){const visible=visiblePayments(state.payments,state.customers,state.paymentPeriod,state.search,state.paymentDuplicatesOnly,duplicatePaymentIds(state.payments));visible.forEach(p=>e.target.checked?state.selectedPayments.add(p.id):state.selectedPayments.delete(p.id));render();return;}
  if(e.target.matches('[data-select-customer]')){const id=e.target.dataset.selectCustomer;if(e.target.checked)state.selectedCustomers.add(id);else state.selectedCustomers.delete(id);render();return;}
  if(e.target.id==='select-all-customers'){const q=state.search.toLowerCase(),dups=duplicateCustomerIds(state.customers);const visible=state.customers.filter(c=>[c.full_name,c.phone,c.address].join(' ').toLowerCase().includes(q)).filter(c=>!state.duplicatesOnly||dups.has(c.id));visible.forEach(c=>e.target.checked?state.selectedCustomers.add(c.id):state.selectedCustomers.delete(c.id));render();return;}
  if(e.target.id==='customer-package'){
@@ -655,7 +661,7 @@ app.addEventListener('change',async e=>{
 function clearPrivateState() {
  state.user=null; state.profile=null; state.customers=[]; state.packages=[];
  state.invoices=[]; state.payments=[]; state.templates=[]; state.modal=null; state.importDraft=null;
- state.search=''; state.selectedCustomers.clear();state.duplicatesOnly=false;state.selectedPayments.clear();state.paymentDuplicatesOnly=false; state.authChecked=true;
+ state.search=''; state.selectedCustomers.clear();state.duplicatesOnly=false;state.selectedPayments.clear();state.paymentDuplicatesOnly=false;state.paymentPeriod='current'; state.authChecked=true;
 }
 async function boot(){
  if (!supabase) { state.authChecked=true; syncRoute(); return; }
