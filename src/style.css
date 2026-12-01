@@ -372,3 +372,10 @@ body{line-height:1.5;-webkit-font-smoothing:antialiased}
  .receipt-preview-zone .receipt-preview{padding:12px}
 }
 @media(max-width:380px){.receipt-overview-total strong{font-size:18px}.receipt-preview-title strong{font-size:13px}}
+
+/* Payment income period — independent of destructive actions */
+.payment-period-bar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:0 0 14px}
+.payment-period-picker{display:flex;align-items:center;gap:10px;color:var(--muted);font-size:12px;font-weight:700;min-width:0}
+.payment-period-picker select{max-width:100%;min-width:190px;min-height:42px;padding:0 12px;border:1px solid var(--border);border-radius:10px;background:var(--surface);color:var(--text);font-weight:600}
+.payment-period-bar small{color:var(--muted);font-size:11px;line-height:1.5}
+@media(max-width:600px){.payment-period-bar{align-items:stretch;gap:6px}.payment-period-picker{width:100%;flex-direction:column;align-items:stretch;gap:5px}.payment-period-picker select{width:100%;min-width:0}}
